@@ -257,7 +257,7 @@ func (bot TwitchBot) SendChatMessage(messageToSend string, broadcasterId string)
 	if err != nil {
 		slog.Error(err.Error())
 	} else {
-		fmt.Printf("Sent Message Reponse: \n%s\n", string(body))
+		fmt.Printf("Sent Message Reponse: %s\n", string(body))
 	}
 
 	return true

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -26,6 +27,8 @@ var (
 	twitchCallbackURL  string
 	botCmdPrefix       string
 	botCmdRoot         string
+	fullCmd            string
+	subCmdHandlers     map[string]SubCmd
 )
 
 func init() {
@@ -57,7 +60,19 @@ func init() {
 		botCmdRoot = defaultBotRootCmd
 	}
 
+	fullCmd = botCmdPrefix + botCmdRoot
+
 	slog.Info(fmt.Sprintf("Bot prefix and root cmd: %s%s", botCmdPrefix, botCmdRoot))
+
+	// List the available subCmdHandlers and the function
+	subCmdHandlers = map[string]SubCmd{
+		"help": {Cmd: "help", Description: fmt.Sprintf("Display all cmds \u2022 Usage: %s help", fullCmd), Run: handleHelp},
+		"ping": {
+			Cmd:         "ping",
+			Description: fmt.Sprintf("Sends a Pong Back \u2022 Usage: %s ping", fullCmd),
+			Run:         handlePing,
+		},
+	}
 }
 
 func main() {
@@ -167,6 +182,26 @@ func main() {
 			return
 		}
 
+		if r.Header.Get("Twitch-Eventsub-Message-Type") == "webhook_callback_verification" {
+
+			var reqChallenge struct {
+				Challenge string `json:"challenge"`
+			}
+
+			if err := json.Unmarshal(body, &reqChallenge); err != nil {
+				log.Print("Unable to unmarshall the challenge value")
+				return
+			} else {
+
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, reqChallenge.Challenge)
+				return
+
+			}
+
+		}
+
 		// TODO:
 		// Check if the test starts with an exclamation point.
 		// If so, it most likely will be a chat cmd and should be parsed
@@ -186,36 +221,20 @@ func main() {
 			slog.Info("CHAT MESSAGE", "twitch_channel", twitchChannel, "id", chatterId, "username", chatterUserName, "message", chatMessage)
 
 			if strings.HasPrefix(chatMessage, fmt.Sprintf("%s%s", botCmdPrefix, botCmdRoot)) {
-				chatCmd, valid := NewChatCmd(eventMessage)
+				chatCmd, err := NewChatCmd(eventMessage)
 
-				if !valid {
-					slog.Error("Invalid Chat Cmd, dropping message")
+				if err != nil {
+					slog.Error(err.Error())
+					if errors.Is(err, SubCmdDoesntExistError) {
+						handleHelp(twitchBot, chatCmd)
+					}
 					return
 				}
 
 				chatCmd.Subcmd.Run(twitchBot, chatCmd)
-
-			}
-		}
-
-		if r.Header.Get("Twitch-Eventsub-Message-Type") == "webhook_callback_verification" {
-
-			var reqChallenge struct {
-				Challenge string `json:"challenge"`
-			}
-
-			if err := json.Unmarshal(body, &reqChallenge); err != nil {
-				log.Print("Unable to unmarshall the challenge value")
-				return
-			} else {
-
-				w.Header().Set("Content-Type", "text/plain")
-				w.WriteHeader(http.StatusOK)
-				io.WriteString(w, reqChallenge.Challenge)
 				return
 
 			}
-
 		}
 
 	})
