@@ -1,6 +1,7 @@
-# <img src="docs/imgs/RIP_Bozo.webp" width="40"> RipBozo
+# RipBozo
+<img src="docs/imgs/RIP_Bozo.webp" width="160"> 
 
-**Put your money where your mouth is... or rather, your time.**
+## Put your money where your mouth is... or rather, your time.
 
 RipBozo is a Twitch integration that turns chat arguments into high-stakes wagers. Users challenge each other to simple games, and the loser gets banned from the channel for the wagered amount of time.
 
