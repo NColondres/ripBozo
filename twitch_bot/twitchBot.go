@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,6 +45,9 @@ func (bot TwitchBot) printUserAccessTokenURL() {
 
 }
 
+// TODO: add logic to see if the bot is already authenticated
+// the app access token dissapears after restart of the app.
+// We gotta implement a way to store already active tokens between restarts.
 func NewTwitchBot() *TwitchBot {
 
 	var bot = new(TwitchBot)
@@ -207,4 +211,54 @@ func (bot TwitchBot) VerifyEventSignature(messageToCheck string, signature strin
 	}
 
 	return false
+}
+
+// TODO:
+// Write logic to reply specifically to a user's message
+// maybe add a replyToParentMessage that takes a string of the messageId.
+// If it is empty we assume we are not going to reply to something.
+func (bot TwitchBot) SendChatMessage(messageToSend string, broadcasterId string) bool {
+
+	url := "https://api.twitch.tv/helix/chat/messages"
+
+	payload := map[string]string{
+		"broadcaster_id": broadcasterId,
+		"sender_id":      bot.UserId,
+		"message":        messageToSend,
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewReader(bodyBytes))
+
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+
+	req.Header.Set("Authorization", "Bearer "+bot.AppAccessToken.Token)
+	req.Header.Set("Client-Id", twitchClientID)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := http.Client{}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		slog.Error(err.Error())
+	} else {
+		fmt.Printf("Sent Message Reponse: \n%s\n", string(body))
+	}
+
+	return true
 }

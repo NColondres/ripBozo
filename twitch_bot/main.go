@@ -2,13 +2,21 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
+)
+
+const (
+	defaultBotPrefix  = "^"
+	defaultBotRootCmd = "ripbozo"
 )
 
 var (
@@ -16,9 +24,18 @@ var (
 	twitchClientSecret string
 	twitchRedirectURL  string
 	twitchCallbackURL  string
+	botCmdPrefix       string
+	botCmdRoot         string
 )
 
 func init() {
+
+	// Set log level
+	setDebug := flag.Bool("debug", false, "Set logging to debug")
+	flag.Parse()
+	if *setDebug == true {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
 
 	if err := godotenv.Load(); err != nil {
 		log.Fatalln(err)
@@ -28,6 +45,19 @@ func init() {
 	twitchClientSecret = os.Getenv("TWITCH_CLIENT_SECRET")
 	twitchRedirectURL = os.Getenv("TWITCH_REDIRECT_URL")
 	twitchCallbackURL = os.Getenv("TWITCH_CALLBACK_URL")
+
+	botCmdPrefix = os.Getenv("BOT_CMD_PREFIX")
+	botCmdRoot = os.Getenv("BOT_CMD_ROOT")
+
+	if botCmdPrefix == "" {
+		botCmdPrefix = defaultBotPrefix
+	}
+
+	if botCmdRoot == "" {
+		botCmdRoot = defaultBotRootCmd
+	}
+
+	slog.Info(fmt.Sprintf("Bot prefix and root cmd: %s%s", botCmdPrefix, botCmdRoot))
 }
 
 func main() {
@@ -64,10 +94,6 @@ func main() {
 
 	})
 
-	// TODO:
-	// Fix the /.*oauth endpoints to pass the scopes into the getUserAccessToken
-	// so that scopes stay consitent throughout the whole oauth process.
-
 	// This is only for the twitchbot account and gettin the UserAccessToken at startup
 	http.HandleFunc("/botoauth", func(w http.ResponseWriter, r *http.Request) {
 		urlParameters := r.URL.Query()
@@ -80,7 +106,7 @@ func main() {
 				if twitchBot.UserAccessToken.Token != "" {
 					twitchBot.Configured = true
 				} else {
-					log.Fatalln("Unsuccessful in intializing TwitchBot")
+					log.Panicln("Unsuccessful in intializing TwitchBot")
 				}
 			}
 
@@ -115,58 +141,85 @@ func main() {
 
 	http.HandleFunc("/event", func(w http.ResponseWriter, r *http.Request) {
 
-		// TODO: verify each twitch event message
-		// How to: https://dev.twitch.tv/docs/eventsub/handling-webhook-events/
-
 		twitchMessageID := r.Header.Get("Twitch-Eventsub-Message-Id")
 		twitchMessageTimestamp := r.Header.Get("Twitch-Eventsub-Message-Timestamp")
 		twitchMessageSignature := r.Header.Get("Twitch-Eventsub-Message-Signature")
 
-		// If we see all three of these headers, we know its a twitch chat message
-		if twitchMessageID != "" && twitchMessageTimestamp != "" && twitchMessageSignature != "" {
+		// If headers don't exist. This is not coming from twitch (most likely)
+		if twitchMessageID == "" && twitchMessageTimestamp == "" && twitchMessageSignature == "" {
 
-			defer r.Body.Close()
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				log.Printf("Error reading body: %v\n", err)
-			}
-			// Now we verify the signature to make sure this is actually coming from twitch.
-
-			if !twitchBot.VerifyEventSignature(twitchMessageID+twitchMessageTimestamp+string(body), twitchMessageSignature) {
-				log.Println("Twitch Verfication Failed")
-				return
-			}
-
-			fmt.Println(string(body))
-
-			if r.Header.Get("Twitch-Eventsub-Message-Type") == "webhook_callback_verification" {
-
-				var reqChallenge struct {
-					Challenge string `json:"challenge"`
-				}
-
-				if err := json.Unmarshal(body, &reqChallenge); err != nil {
-					log.Print("Unable to unmarshall the challenge value")
-					return
-				} else {
-
-					w.Header().Set("Content-Type", "text/plain")
-					w.WriteHeader(http.StatusOK)
-					io.WriteString(w, reqChallenge.Challenge)
-					return
-
-				}
-
-			}
-
-		} else {
+			// TODO: find something better to put here or just return and do nothing else
+			// Placeholder code to just test things
 			io.WriteString(w, "/event is reachable")
 			return
 		}
 
+		defer r.Body.Close()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			log.Printf("Error reading body: %v\n", err)
+			return
+		}
+
+		// Now we verify the signature to make sure this is actually coming from twitch.
+		if !twitchBot.VerifyEventSignature(twitchMessageID+twitchMessageTimestamp+string(body), twitchMessageSignature) {
+			log.Println("Twitch Verfication Failed")
+			return
+		}
+
+		// TODO:
+		// Check if the test starts with an exclamation point.
+		// If so, it most likely will be a chat cmd and should be parsed
+		var response map[string]any
+		if err := json.Unmarshal([]byte(body), &response); err != nil {
+			log.Println("Error:", err)
+			return
+		}
+
+		if eventMessage, ok := response["event"].(map[string]any); ok {
+
+			twitchChannel := eventMessage["broadcaster_user_name"].(string)
+			chatterId := eventMessage["chatter_user_id"].(string)
+			chatterUserName := eventMessage["chatter_user_name"].(string)
+			chatMessage := eventMessage["message"].(map[string]any)["text"].(string)
+
+			slog.Info("CHAT MESSAGE", "twitch_channel", twitchChannel, "id", chatterId, "username", chatterUserName, "message", chatMessage)
+
+			if strings.HasPrefix(chatMessage, fmt.Sprintf("%s%s", botCmdPrefix, botCmdRoot)) {
+				chatCmd, valid := NewChatCmd(eventMessage)
+
+				if !valid {
+					slog.Error("Invalid Chat Cmd, dropping message")
+					return
+				}
+
+				chatCmd.Subcmd.Run(twitchBot, chatCmd)
+
+			}
+		}
+
+		if r.Header.Get("Twitch-Eventsub-Message-Type") == "webhook_callback_verification" {
+
+			var reqChallenge struct {
+				Challenge string `json:"challenge"`
+			}
+
+			if err := json.Unmarshal(body, &reqChallenge); err != nil {
+				log.Print("Unable to unmarshall the challenge value")
+				return
+			} else {
+
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, reqChallenge.Challenge)
+				return
+
+			}
+
+		}
+
 	})
 
-	// Start the web server on port 8000
 	log.Printf("Listening on \033[32m http://localhost:8080\033[0m\n\n")
 	err := http.ListenAndServe(":8080", nil)
 	if err != nil {

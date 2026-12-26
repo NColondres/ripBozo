@@ -1,0 +1,89 @@
+{
+  "subscription": {
+    "id": "cf4e224d-3975-4b1a-9cfa-a3a9f9778fc1",
+    "status": "enabled",
+    "type": "channel.chat.message",
+    "version": "1",
+    "condition": {
+      "broadcaster_user_id": "175533121",
+      "user_id": "1455599468"
+    },
+    "transport": {
+      "method": "webhook",
+      "callback": "https://subgroup-navigator-bondless.ngrok-free.dev/event"
+    },
+    "created_at": "2026-09-13T02:53:55.119599437Z",
+    "cost": 0
+  },
+  "event": {
+    "broadcaster_user_id": "175533121",
+    "broadcaster_user_login": "lnickc",
+    "broadcaster_user_name": "lNickC",
+    "source_broadcaster_user_id": null,
+    "source_broadcaster_user_login": null,
+    "source_broadcaster_user_name": null,
+    "chatter_user_id": "1455599468",
+    "chatter_user_login": "ripbozobet",
+    "chatter_user_name": "ripBozoBet",
+    "message_id": "4535a264-e8f1-4246-b4d1-dabd021e9412",
+    "source_message_id": null,
+    "is_source_only": null,
+    "message": {
+      "text": "!bozo ping @lNickC PopNemo",
+      "fragments": [
+        {
+          "type": "text",
+          "text": "!bozo ping ",
+          "cheermote": null,
+          "emote": null,
+          "mention": null,
+          "gif": null
+        },
+        {
+          "type": "mention",
+          "text": "@lNickC",
+          "cheermote": null,
+          "emote": null,
+          "mention": {
+            "user_id": "175533121",
+            "user_login": "lnickc",
+            "user_name": "lNickC"
+          },
+          "gif": null
+        },
+        {
+          "type": "text",
+          "text": " ",
+          "cheermote": null,
+          "emote": null,
+          "mention": null,
+          "gif": null
+        },
+        {
+          "type": "emote",
+          "text": "PopNemo",
+          "cheermote": null,
+          "emote": {
+            "id": "emotesv2_5d523adb8bbb4786821cd7091e47da21",
+            "emote_set_id": "0",
+            "owner_id": "0",
+            "format": [
+              "static",
+              "animated"
+            ]
+          },
+          "mention": null,
+          "gif": null
+        }
+      ]
+    },
+    "color": "",
+    "badges": [],
+    "source_badges": null,
+    "message_type": "text",
+    "cheer": null,
+    "reply": null,
+    "channel_points_custom_reward_id": null,
+    "channel_points_animation_id": null
+  }
+}

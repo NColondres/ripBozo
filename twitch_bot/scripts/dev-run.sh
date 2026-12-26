@@ -31,10 +31,10 @@ trap cleanup EXIT
 export TWITCH_CALLBACK_URL="$URL"
 export TWITCH_REDIRECT_URL="http://localhost:8080"
 
-echo "ngrok public url: $URL"
+echo -e "ngrok public url: $URL\n\n"
 
 
-./bin/ripBozo &
+./bin/ripBozo --debug &
 
 GO_PID=$!
 wait $GO_PID
