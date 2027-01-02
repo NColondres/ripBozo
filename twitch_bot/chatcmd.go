@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 )
@@ -15,7 +16,6 @@ var (
 	SubCmdDoesntExistError = errors.New("sub cmd does not exist")
 )
 
-// type CmdHandler func(bot *TwitchBot, chatCmd ChatCmd)
 type CmdHandler func(bot *TwitchBot, chatCmd ChatCmd)
 
 type SubCmd struct {
@@ -76,6 +76,7 @@ func NewChatCmd(event map[string]any) (ChatCmd, error) {
 
 	slog.Debug("Message", "struct", fmt.Sprintf("%+v", message))
 
+	// TODO: make chatCmd case insensitive
 	if message.Text != "" {
 		splitString := strings.Fields(message.Text)
 
@@ -133,6 +134,51 @@ func handleHelp(bot *TwitchBot, chatCmd ChatCmd) {
 }
 
 func handleCoinFlip(bot *TwitchBot, chatCmd ChatCmd) {
+	allowedArgs := []string{"heads", "tails"}
+
+	// TODO:
+	// We'll keep this simple for now. Its going to be a solo game where you just pass:
+	// !rootCmd coinflip heads
+	// The 3rd arg will be what the chatter is calling
+	// Later we'll add challenging another person
+
+	if len(chatCmd.Subcmd.Args) < 1 || len(chatCmd.Subcmd.Args) > 1 || !slices.Contains(allowedArgs, chatCmd.Subcmd.Args[0]) {
+		bot.SendChatMessage(fmt.Sprintf("Invalid args provided \u2022 %s %s {heads|tails}",
+			fullCmd, chatCmd.Subcmd.Cmd),
+			chatCmd.BroadcasterUserId,
+		)
+		return
+	}
+
+	coinFlip := CoinFlip{
+		Call: chatCmd.Subcmd.Args[0],
+	}
+
+	// 0 is heads
+	// 1 is tails
+	coinFlipResult := rand.IntN(2)
+
+	if coinFlipResult == 0 {
+		coinFlip.Result = "heads"
+	} else {
+		coinFlip.Result = "tails"
+	}
+
+	if coinFlip.Call != coinFlip.Result {
+		bot.SendChatMessage(fmt.Sprintf("You guessed wrong, it was %s", coinFlip.Result), chatCmd.BroadcasterUserId)
+		bot.TimeoutChatter(chatCmd.BroadcasterUserId, chatCmd.ChatterUserId, "Losing the coinflip", twitchDefaultTimeoutLength)
+	} else {
+
+		bot.SendChatMessage("You guessed correct", chatCmd.BroadcasterUserId)
+	}
+
+	_, found := bot.getSubscription(chatCmd.BroadcasterUserId)
+
+	if !found {
+		slog.Error("No subscription found for this chat cmd")
+	}
+
+	fmt.Println(coinFlipResult)
 
 }
 

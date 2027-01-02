@@ -11,13 +11,17 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
 
 const (
-	defaultBotPrefix  = "^"
-	defaultBotRootCmd = "ripbozo"
+	defaultBotPrefix           = "^"
+	defaultBotRootCmd          = "ripbozo"
+	twitchHelixBaseUrl         = "https://api.twitch.tv/helix/"
+	twitchAuthBaseUrl          = "https://id.twitch.tv/oauth2/"
+	twitchDefaultTimeoutLength = 10
 )
 
 var (
@@ -71,6 +75,11 @@ func init() {
 			Cmd:         "ping",
 			Description: fmt.Sprintf("Sends a Pong Back \u2022 Usage: %s ping", fullCmd),
 			Run:         handlePing,
+		},
+		"coinflip": {
+			Cmd:         "coinflip",
+			Description: fmt.Sprintf("Heads or Tails. You can play by yourself or mention someone. \u2022 Usage: %s coinflip [@user]", fullCmd),
+			Run:         handleCoinFlip,
 		},
 	}
 }
@@ -196,15 +205,23 @@ func main() {
 				w.Header().Set("Content-Type", "text/plain")
 				w.WriteHeader(http.StatusOK)
 				io.WriteString(w, reqChallenge.Challenge)
+
+				// TODO: improve this logic
+				// This is ok but I would rather implement a go routine inside the
+				// manageActiveChannelChatMessageSubscriptions func that attempts multiple times
+				// until the status becomes active. After a certain amount of attempts we can throw an error
+				go func() {
+					time.Sleep(6 * time.Second)
+					twitchBot.manageActiveChannelChatMessageSubscriptions()
+					slog.Info("Added a new Subsription", "Twitch Bot Struct", fmt.Sprintf("%+v", *twitchBot))
+				}()
 				return
 
 			}
 
 		}
 
-		// TODO:
-		// Check if the test starts with an exclamation point.
-		// If so, it most likely will be a chat cmd and should be parsed
+		// This is where the main logic is done for each chat message receieved
 		var response map[string]any
 		if err := json.Unmarshal([]byte(body), &response); err != nil {
 			log.Println("Error:", err)
@@ -225,12 +242,11 @@ func main() {
 
 				if err != nil {
 					slog.Error(err.Error())
-					if errors.Is(err, SubCmdDoesntExistError) {
+					if errors.Is(err, SubCmdDoesntExistError) || errors.Is(err, NoSubCmdError) {
 						handleHelp(twitchBot, chatCmd)
 					}
 					return
 				}
-
 				chatCmd.Subcmd.Run(twitchBot, chatCmd)
 				return
 

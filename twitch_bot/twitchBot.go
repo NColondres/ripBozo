@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -23,15 +24,29 @@ type TwitchBot struct {
 	UserAccessToken UserAccessToken
 	Configured      bool
 	Secret          string
+	Subscriptions   channelChatMessageSubscriptions
 }
 
 type TwitchUserInfoResponse struct {
 	Data []User `json:"data"`
 }
 
+type Subscription struct {
+	Id        string `json:"id"`
+	Status    string `json:"status"`
+	Type      string `json:"type"`
+	Condition struct {
+		BroadcasterUserId string `json:"broadcaster_user_id"`
+		UserId            string `json:"user_id"`
+	} `json:"condition"`
+	Match *Match
+}
+
+type channelChatMessageSubscriptions []Subscription
+
 func (bot TwitchBot) printUserAccessTokenURL() {
 
-	scopes := []string{"user:bot", "user:read:chat", "user:write:chat"}
+	scopes := []string{"user:bot", "user:read:chat", "user:write:chat", "moderator:manage:banned_users"}
 	queryParams := url.Values{
 		"response_type": {"code"},
 		"client_id":     {twitchClientID},
@@ -39,7 +54,7 @@ func (bot TwitchBot) printUserAccessTokenURL() {
 		"scope":         {strings.Join(scopes, " ")},
 	}
 
-	url := "https://id.twitch.tv/oauth2/authorize?" + queryParams.Encode()
+	url := twitchAuthBaseUrl + "authorize?" + queryParams.Encode()
 
 	fmt.Printf("\033[32mIMPORTANT!\033[0m. You must use this URL to fully authenticate the Twitch Bot.\nPaste into a browser that is signed into the %s account\n\n\033[32m%s\033[0m\n\n", os.Getenv("TWITCH_USERNAME"), url)
 
@@ -64,7 +79,7 @@ func NewTwitchBot() *TwitchBot {
 		"scope":         {strings.Join(scopes, " ")},
 	}
 
-	fullURL := "https://id.twitch.tv/oauth2/token?" + queryParams.Encode()
+	fullURL := twitchAuthBaseUrl + "token?" + queryParams.Encode()
 
 	resp, err := http.Post(fullURL, "application/json", http.NoBody)
 	if err != nil {
@@ -84,6 +99,12 @@ func NewTwitchBot() *TwitchBot {
 	bot.UserId = user.ID
 	bot.UserName = user.DisplayName
 
+	err = bot.manageActiveChannelChatMessageSubscriptions()
+	if err != nil {
+		slog.Error("Unable to add active subscriptions")
+	}
+
+	fmt.Printf("Twitch Bot Info:\n    %+v\n", *bot)
 	return bot
 }
 
@@ -94,7 +115,7 @@ func (bot *TwitchBot) getUserInfo(login string) User {
 
 	client := &http.Client{}
 
-	req, err := http.NewRequest("GET", "https://api.twitch.tv/helix/users?"+queryParams.Encode(), http.NoBody)
+	req, err := http.NewRequest("GET", twitchHelixBaseUrl+"users?"+queryParams.Encode(), http.NoBody)
 	if err != nil {
 		log.Fatalln(err)
 	}
@@ -146,7 +167,7 @@ func (bot TwitchBot) NewUser(authorizationCode string) (*User, error) {
 
 func (bot *TwitchBot) SubscribeToTwitchChat(broadcasterUserID string) error {
 
-	url := "https://api.twitch.tv/helix/eventsub/subscriptions"
+	url := twitchHelixBaseUrl + "eventsub/subscriptions"
 
 	payload := map[string]any{
 		"type":    "channel.chat.message",
@@ -189,6 +210,71 @@ func (bot *TwitchBot) SubscribeToTwitchChat(broadcasterUserID string) error {
 	return err
 }
 
+func (bot *TwitchBot) manageActiveChannelChatMessageSubscriptions() (err error) {
+
+	req, err := http.NewRequest(http.MethodGet, twitchHelixBaseUrl+"eventsub/subscriptions?status=enabled", nil)
+	if err != nil {
+		slog.Error(err.Error())
+		return err
+	}
+
+	req.Header.Add("Authorization", "Bearer "+bot.AppAccessToken.Token)
+	req.Header.Add("Client-Id", twitchClientID)
+
+	client := http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Error(err.Error())
+		return err
+	}
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		slog.Error(err.Error())
+		return err
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		err = fmt.Errorf("got a %d response code", resp.StatusCode)
+		slog.Error(err.Error())
+		return err
+	}
+
+	var jsonResponse struct {
+		Data []Subscription `json:"data"`
+	}
+
+	err = json.Unmarshal(body, &jsonResponse)
+	if err != nil {
+		slog.Error(err.Error())
+		return err
+	}
+
+	activeIds := make(map[string]bool)
+	for _, sub := range jsonResponse.Data {
+		if sub.Type == "channel.chat.message" && sub.Status == "enabled" {
+			activeIds[sub.Id] = true
+
+			foundSub := slices.ContainsFunc(bot.Subscriptions, func(s Subscription) bool {
+				return sub.Id == s.Id
+			})
+
+			if !foundSub {
+				sub.Match = &Match{}
+				bot.Subscriptions = append(bot.Subscriptions, sub)
+			}
+		}
+
+	}
+	bot.Subscriptions = slices.DeleteFunc(bot.Subscriptions, func(s Subscription) bool {
+		return !activeIds[s.Id]
+	})
+
+	return err
+}
+
 func (bot TwitchBot) VerifyEventSignature(messageToCheck string, signature string) bool {
 
 	h := hmac.New(sha256.New, []byte(bot.Secret))
@@ -213,13 +299,12 @@ func (bot TwitchBot) VerifyEventSignature(messageToCheck string, signature strin
 	return false
 }
 
-// TODO:
-// Write logic to reply specifically to a user's message
+// TODO: Write logic to reply specifically to a user's message
 // maybe add a replyToParentMessage that takes a string of the messageId.
 // If it is empty we assume we are not going to reply to something.
 func (bot TwitchBot) SendChatMessage(messageToSend string, broadcasterId string) bool {
 
-	url := "https://api.twitch.tv/helix/chat/messages"
+	url := twitchHelixBaseUrl + "chat/messages"
 
 	payload := map[string]string{
 		"broadcaster_id": broadcasterId,
@@ -252,6 +337,7 @@ func (bot TwitchBot) SendChatMessage(messageToSend string, broadcasterId string)
 		slog.Error(err.Error())
 		return false
 	}
+	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -261,4 +347,70 @@ func (bot TwitchBot) SendChatMessage(messageToSend string, broadcasterId string)
 	}
 
 	return true
+}
+
+func (bot TwitchBot) TimeoutChatter(broadcasterId string, chatterId string, reason string, timeoutLength int) bool {
+
+	url, err := url.Parse(twitchHelixBaseUrl + "moderation/bans")
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+	q := url.Query()
+	q.Set("broadcaster_id", broadcasterId)
+	q.Set("moderator_id", bot.UserId)
+	url.RawQuery = q.Encode()
+
+	payload := map[string]map[string]any{
+		"data": {
+			"user_id":  chatterId,
+			"reason":   reason,
+			"duration": timeoutLength,
+		},
+	}
+
+	bodyBytes, _ := json.Marshal(payload)
+
+	req, err := http.NewRequest("POST", url.String(), bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+
+	req.Header.Set("Authorization", "Bearer "+bot.AppAccessToken.Token)
+	req.Header.Set("Client-Id", twitchClientID)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := http.Client{}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Error(err.Error())
+		return false
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		slog.Error(err.Error())
+	} else {
+		fmt.Printf("Timeout Response: %s\n", string(body))
+	}
+
+	return true
+}
+
+// Helper functions
+func (bot *TwitchBot) getSubscription(broadcasterId string) (sub *Subscription, found bool) {
+
+	for i, v := range bot.Subscriptions {
+		if v.Condition.BroadcasterUserId == broadcasterId {
+			sub = &bot.Subscriptions[i]
+			found = true
+			slog.Debug("found matching subscription", "subscription", &sub)
+			break
+		}
+	}
+
+	return sub, found
 }

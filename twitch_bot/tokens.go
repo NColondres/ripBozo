@@ -38,7 +38,7 @@ func (token *UserAccessToken) ValidateToken() (string, error) {
 	var err error
 	login := ""
 	client := &http.Client{}
-	url := "https://id.twitch.tv/oauth2/validate"
+	url := twitchAuthBaseUrl + "validate"
 
 	req, err := http.NewRequest("GET", url, http.NoBody)
 	if err != nil {
@@ -83,7 +83,7 @@ func getUserAccessToken(authorizationCode string, redirect_uri_path string) User
 		"redirect_uri":  {fmt.Sprintf("%s/%s", twitchRedirectURL, redirect_uri_path)},
 	}
 
-	url := "https://id.twitch.tv/oauth2/token?" + queryParams.Encode()
+	url := twitchAuthBaseUrl + "token?" + queryParams.Encode()
 
 	resp, err := http.Post(url, "application/x-www-form-urlencoded", http.NoBody)
 
